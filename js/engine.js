@@ -69,10 +69,14 @@
   }
 
   // ---------- places & stations ----------
-  async function searchPlaces(q) {
-    const j = await getJSON(GEO + '?' + qs({ name: q, count: 8, language: 'en', format: 'json' }));
+  // country: an ISO code such as 'GB' to search one country only.
+  async function searchPlaces(q, country) {
+    const params = { name: q, count: 8, language: 'en', format: 'json' };
+    if (country) params.countryCode = country;
+    const j = await getJSON(GEO + '?' + qs(params));
     return (j.results || []).map(p => ({
-      name: p.name, region: [p.admin1, p.country].filter(Boolean).join(', '),
+      // UK places read better with their county ("Isle of Wight, England") than with the country
+      name: p.name, region: (p.country_code === 'GB' ? [p.admin2 !== p.name && p.admin2, p.admin1] : [p.admin1, p.country]).filter(Boolean).join(', '),
       lat: p.latitude, lon: p.longitude, tz: p.timezone,
     }));
   }
