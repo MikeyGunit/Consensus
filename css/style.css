@@ -56,6 +56,10 @@ p.onsky { color: var(--mute); }
 .search input { width: 100%; height: 44px; border-radius: 22px; border: 1px solid var(--line); background: rgba(255, 255, 255, .1); padding: 0 16px 0 42px; font-size: 16px; transition: background .2s, border-color .2s; }
 .search input:focus { background: rgba(255, 255, 255, .17); border-color: rgba(255, 255, 255, .45); outline: none; }
 .search input::placeholder { color: var(--mute); }
+.search input { padding-right: 96px; }
+.scope { position: absolute; right: 5px; top: 5px; height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); color: var(--mute); font-size: 13px; white-space: nowrap; transition: background .2s, color .2s; }
+.scope:hover { background: rgba(255, 255, 255, .16); }
+.scope[aria-pressed=true] { background: #fff; color: #0a1230; border-color: #fff; font-weight: 600; }
 .search > svg { position: absolute; left: 15px; top: 13px; width: 18px; height: 18px; color: var(--mute); }
 .results { position: absolute; top: 52px; left: 0; right: 0; z-index: 5; list-style: none; margin: 0; padding: 6px; background: rgba(12, 20, 52, .94); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 18px 50px rgba(0, 0, 0, .45); }
 .results:empty { display: none; }
@@ -145,6 +149,7 @@ p.onsky { color: var(--mute); }
 .legend .sw-band { background: rgba(255, 255, 255, .22); }
 .legend .sw-rain { background: var(--rain); }
 .legend .sw-night { background: rgba(2, 6, 24, .5); border: 1px solid var(--line); }
+.legend .sw-wind { width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; color: #fff; }
 
 /* ---------- hourly chart ---------- */
 .chart { position: relative; overflow-x: auto; overflow-y: hidden; margin: 12px -22px 0; padding: 0 0 4px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; overscroll-behavior-x: contain; }
@@ -156,6 +161,7 @@ p.onsky { color: var(--mute); }
 .chart .vl { fill: #fff; font: 500 15px var(--display); paint-order: stroke; stroke: rgba(6, 10, 30, .35); stroke-width: 3px; }
 .chart .pl { fill: var(--rain); font-size: 11.5px; font-weight: 500; }
 .chart .sl { fill: rgba(255, 255, 255, .7); font-size: 11px; }
+.chart .wl { font-size: 12.5px; font-weight: 600; }
 .tip { position: absolute; top: 6px; pointer-events: none; background: rgba(10, 16, 44, .9); border: 1px solid var(--line); color: var(--ink); border-radius: 14px; padding: 9px 12px; font-size: 13px; line-height: 1.45; white-space: nowrap; box-shadow: 0 12px 30px rgba(0, 0, 0, .35); display: none; }
 .tip b { font: 500 24px/1.1 var(--display); display: block; }
 .tip .t { color: var(--mute); }
@@ -166,7 +172,7 @@ p.onsky { color: var(--mute); }
 /* ---------- 10 days ---------- */
 .days { list-style: none; margin: 10px 0 0; padding: 0; }
 .day + .day { border-top: 1px solid var(--line); }
-.dayrow { width: 100%; background: none; border: 0; display: grid; grid-template-columns: 7.2em 42px 4.4em 2.8em minmax(60px, 1fr) 2.8em 6.4em; align-items: center; gap: 12px; padding: 10px 10px; text-align: left; min-height: 64px; border-radius: 14px; transition: background .2s; }
+.dayrow { width: 100%; background: none; border: 0; display: grid; grid-template-columns: 7.2em 42px 5.4em 2.8em minmax(60px, 1fr) 2.8em 6.4em; align-items: center; gap: 12px; padding: 10px 10px; text-align: left; min-height: 64px; border-radius: 14px; transition: background .2s; }
 .dayrow:hover { background: rgba(255, 255, 255, .07); }
 .dayrow[aria-expanded=true] { background: rgba(255, 255, 255, .09); }
 .dayrow .dn b { display: block; font: 500 17px/1.2 var(--display); }
@@ -176,6 +182,12 @@ p.onsky { color: var(--mute); }
 .drop { color: var(--rain); font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; gap: 4px; }
 .drop svg { width: 10px; height: 13px; flex: none; }
 .drop.dry { color: var(--faint); font-weight: 400; }
+.wx { display: flex; flex-direction: column; gap: 3px; }
+.wnd { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.wnd small { font-size: 10.5px; font-weight: 500; opacity: .75; margin-left: -1px; }
+.warr { flex: none; width: 11px; height: 11px; }
+.fact .wnow { display: inline-flex; align-items: center; gap: 6px; font: inherit; line-height: inherit; }
+.fact .wnow .warr { width: 16px; height: 16px; }
 .lo, .hi { font: 500 18px var(--display); text-align: right; font-variant-numeric: tabular-nums; }
 .lo { color: var(--mute); }
 .hi { text-align: left; }
@@ -188,6 +200,9 @@ p.onsky { color: var(--mute); }
 .dots i.f { background: #fff; }
 .detail { padding: 6px 10px 20px; }
 .detail p { margin: 6px 0 12px; max-width: 72ch; }
+.dhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin: 8px 0 0; }
+.dhead h3 { margin: 0; font: 500 17px/1.2 var(--display); }
+.detail .daychart { margin: 8px -10px 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 th { text-align: left; font-weight: 500; color: var(--mute); font-size: 12.5px; padding: 8px; border-bottom: 1px solid var(--line); }
 td { padding: 9px 8px; border-bottom: 1px solid rgba(255, 255, 255, .08); vertical-align: middle; }
@@ -263,14 +278,15 @@ dialog form { display: flex; flex-direction: column; flex: 1 1 auto; min-height:
   .chart { margin: 10px -14px 0; }
   .fact { padding: 10px 10px; gap: 9px; }
   .fact b { font-size: 19px; }
-  .dayrow { grid-template-columns: 4.6em 34px 3.4em 2.3em minmax(36px, 1fr) 2.3em; gap: 6px; padding: 10px 4px; }
+  .dayrow { grid-template-columns: 4.6em 34px 4.1em 2.3em minmax(36px, 1fr) 2.3em; gap: 6px; padding: 10px 4px; }
   .dayrow .conf { display: none; }
   .dayrow svg.ic { width: 34px; height: 34px; }
   .dayrow .dn b { font-size: 16px; }
   .dayrow .dn .lg { display: none; }
   .dayrow .dn .sh { display: inline; }
   .lo, .hi { font-size: 16px; }
-  .drop { font-size: 13px; }
+  .drop, .wnd { font-size: 13px; }
+  .wnd small { font-size: 10px; }
   table { font-size: 14px; }
   th, td { padding: 7px 4px; }
   td small.org, .hide-s { display: none; }

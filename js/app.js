@@ -109,9 +109,9 @@
     const id = ++loadId;
     place = p; store.set('place', p);
     openDay = null; ver = null; view = null; cs = null; fc = null;
-    renderPlace(); renderPlaces(); unhover(); $('#chart').scrollLeft = 0;
+    renderPlace(); renderPlaces(); unhoverBox($('#chart')); $('#chart').scrollLeft = 0;
     $('#banner').innerHTML = '';
-    $('#today').innerHTML = ''; $('#facts').innerHTML = ''; $('#now').textContent = ''; $('#days').innerHTML = ''; $('#tsvg').innerHTML = '';
+    $('#today').innerHTML = ''; $('#facts').innerHTML = ''; $('#now').textContent = ''; $('#days').innerHTML = ''; $('#chart svg').innerHTML = '';
     setStatus('Fetching the latest forecast from 12 models…', 0.1);
     try {
       fc = await C.fetchForecast(p.lat, p.lon);
@@ -241,7 +241,9 @@
     $('#facts').innerHTML = [
       ['drop', P(d.chance ? d.chance.mean : 0), `Chance of rain today · ${rainN} of ${d.inputs.length} models`],
       ['gauge', R(d.amount ? d.amount.mean : 0), 'Expected rain today'],
-      ['wind', W(d.wind && d.wind.mean), 'Strongest wind today'],
+      h && h.wind != null ? ['wind', `<span class="wnow" style="color:${windTone(h.wind)}">${arrowSvg(h.dir)}${W(h.wind)}</span>`,
+        `Wind now${h.dir != null ? ' from the ' + compass(h.dir) : ''}${d.gust != null ? ' · gusts to ' + W(d.gust) + ' today' : ''}`]
+        : ['wind', W(d.windMax), 'Strongest wind today'],
       ['agree', esc(d.confidence), 'Confidence: ' + lower(CONF[d.confidence])],
     ].map(([g, b, s]) => `<div class="fact">${glyph(g)}<div><b>${b}</b><span>${esc(s)}</span></div></div>`).join('');
     renderNow();
@@ -254,8 +256,23 @@
     $('#now').innerHTML = `Measured at ${esc(ver.station.name)}: <b>${T(l.t)}</b>${l.wind != null ? ', wind ' + W(l.wind) : ''} <span>(${esc(when)} local time)</span>`;
   }
 
-  // ----- hourly chart: times, pictures, temperatures written on the line, rain chance, night and sun times -----
-  let geo = null, hoverI = null;
+  // ----- hourly charts: the next 48 hours, and any day's 24 hours -----
+  // Times, weather pictures, temperatures written on the line, the models' range, rain chance, wind,
+  // night shading and sunrise/sunset. Wind arrows point the way the wind blows; their colour warms as it strengthens.
+  const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const compass = deg => deg == null ? '' : COMPASS[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
+  const wUnit = () => units.w === 'mph' ? 'mph' : 'km/h';
+  const Wn = k => String(Math.round(units.w === 'mph' ? k / 1.609 : k));
+  // km/h thresholds: white below about 15 mph, then yellow, orange from 25 mph, red at gale force (39 mph)
+  const windTone = k => k == null || k < 24 ? '#ffffff' : k < 40 ? '#ffe27a' : k < 62 ? '#ffae5c' : '#ff6a4d';
+  const ARROW_D = 'M0 -7L5 5 0 2.4-5 5Z';
+  const arrowSvg = (deg, cls = 'warr') => deg == null ? '' : `<svg class="${cls}" viewBox="-7 -7 14 14" aria-hidden="true" style="transform:rotate(${Math.round(deg + 180)}deg)"><path d="${ARROW_D}" fill="currentColor"/></svg>`;
+  function renderLegends() {
+    document.querySelectorAll('[data-legend]').forEach(el => {
+      el.innerHTML = '<span><i class="sw-line"></i>Blended temperature</span><span><i class="sw-band"></i>Range across models</span>' +
+        `<span><i class="sw-rain"></i>Chance of rain</span><span>${arrowSvg(225, 'sw-wind')}Wind, ${wUnit()}</span><span><i class="sw-night"></i>Night</span>`;
+    });
+  }
   function smooth(pts) {
     const f = v => v.toFixed(1);
     let d = `M${f(pts[0][0])},${f(pts[0][1])}`;
@@ -265,30 +282,34 @@
     }
     return d;
   }
-  function drawChart() {
-    const box = $('#chart'), svg = $('#tsvg');
-    const Hs = (cs && cs.hourly) || [];
-    if (Hs.length < 2 || !fc) { svg.innerHTML = ''; geo = null; return; }
+  // box: a .chart element holding .chart-in > svg + .tip. opts.day: a whole day (labels on the clock hours, "now" marked).
+  function renderChart(box, Hs, opts = {}) {
+    const svg = box.querySelector('svg');
+    if (!Hs || Hs.length < 2 || !fc) { svg.innerHTML = ''; box._geo = null; return; }
+    wireChart(box);
     const n = Hs.length, cw = box.clientWidth || 600, padL = cw < 520 ? 14 : 22;
     const pxh = Math.max(cw >= 700 ? 18 : 22, (cw - padL * 2) / n), Wd = Math.round(padL * 2 + pxh * n);
+    const every = pxh >= 34 ? 2 : 3; // hours between labels
+    const marked = opts.day ? i => +Hs[i].time.slice(11, 13) % every === 0 : i => i % every === 0;
+    const firstMarked = Hs.findIndex((_, i) => marked(i));
     const X = i => padL + (i + 0.5) * pxh;
-    const yTime = 16, yIcon = 26, iS = 28, pTop = 88, pBot = 194, ySun = 216, rTop = 228, rBot = 260, yPct = 277, Ht = 286;
+    const yTime = 16, yIcon = 26, iS = 28, pTop = 88, pBot = 194, ySun = 216, rTop = 228, rBot = 260, yPct = 277, yWind = 302, Ht = 314;
     const vals = Hs.flatMap(x => [x.lo, x.hi, x.t]);
     let lo = Math.min(...vals), hi = Math.max(...vals);
     const pad = Math.max(0.5, (hi - lo) * 0.05); lo -= pad; hi += pad;
     const Y = c => pTop + (hi - c) / (hi - lo) * (pBot - pTop);
-    const f1 = v => v.toFixed(1);
+    const f1 = v => v.toFixed(1), k = opts.day ? 'd' : 'm';
     const o = [];
-    const stops = Array.from({ length: 7 }, (_, k) => `<stop offset="${(k / 6).toFixed(3)}" stop-color="${tempColor(hi - k / 6 * (hi - lo))}"/>`).join('');
-    o.push(`<defs><linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" y1="${pTop}" x2="0" y2="${pBot}">${stops}</linearGradient>` +
-      `<filter id="tglow" filterUnits="userSpaceOnUse" x="0" y="0" width="${Wd}" height="${Ht}"><feGaussianBlur stdDeviation="5"/></filter></defs>`);
+    const stops = Array.from({ length: 7 }, (_, j) => `<stop offset="${(j / 6).toFixed(3)}" stop-color="${tempColor(hi - j / 6 * (hi - lo))}"/>`).join('');
+    o.push(`<defs><linearGradient id="tg${k}" gradientUnits="userSpaceOnUse" x1="0" y1="${pTop}" x2="0" y2="${pBot}">${stops}</linearGradient>` +
+      `<filter id="tglow${k}" filterUnits="userSpaceOnUse" x="0" y="0" width="${Wd}" height="${Ht}"><feGaussianBlur stdDeviation="5"/></filter></defs>`);
 
     // night shading, with sunrise and sunset marked
     const ms = Hs.map(x => utcMs(x.time));
     const alt = ms.map(m => Sky.sunAlt(fc.lat, fc.lon, m) + 0.833);
     const ev = [];
     for (let i = 0; i < n - 1; i++) {
-      if (alt[i] * alt[i + 1] < 0) { const k = alt[i] / (alt[i] - alt[i + 1]); ev.push({ x: X(i) + k * pxh, up: alt[i + 1] > alt[i], ms: ms[i] + k * 3600e3 }); }
+      if (alt[i] * alt[i + 1] < 0) { const f = alt[i] / (alt[i] - alt[i + 1]); ev.push({ x: X(i) + f * pxh, up: alt[i + 1] > alt[i], ms: ms[i] + f * 3600e3 }); }
     }
     const shade = (x1, x2) => o.push(`<rect x="${f1(x1)}" y="0" width="${f1(Math.max(0, x2 - x1))}" height="${rBot}" fill="rgba(2,6,24,.24)"/>`);
     let from = alt[0] < 0 ? 0 : null;
@@ -308,14 +329,19 @@
       }
     });
     Hs.forEach((x, i) => {
-      if (i % 3 || (i > 0 && labels.some(l => Math.abs(l.x - X(i)) < 44))) return;
-      labels.push({ x: X(i), t: i === 0 ? 'Now' : hourLabel(x.time), c: i === 0 ? 'tl now' : 'tl' });
+      if (!marked(i) || (i > 0 && labels.some(l => Math.abs(l.x - X(i)) < 44))) return;
+      const isNow = !opts.day && i === 0;
+      labels.push({ x: X(i), t: isNow ? 'Now' : hourLabel(x.time), c: isNow ? 'tl now' : 'tl' });
     });
     for (const l of labels) o.push(`<text class="${l.c}" x="${f1(l.x)}" y="${yTime}" text-anchor="middle">${esc(l.t)}</text>`);
+    if (opts.day) { // the current hour, when it's in this day
+      const j = Hs.findIndex(h => h.time === C.localNow(fc.offset).hour);
+      if (j >= 0) o.push(`<line x1="${f1(X(j))}" x2="${f1(X(j))}" y1="${pTop - 18}" y2="${rBot}" stroke="#fff" stroke-opacity=".6" stroke-dasharray="3 3"/><text class="tl now" x="${f1(X(j))}" y="${pTop - 24}" text-anchor="middle">Now</text>`);
+    }
 
-    // weather pictures every 3 hours
+    // weather pictures
     Hs.forEach((x, i) => {
-      if (i % 3) return;
+      if (!marked(i)) return;
       o.push(`<svg x="${f1(X(i) - iS / 2)}" y="${yIcon}" width="${iS}" height="${f1(iS * 66 / 64)}" viewBox="0 0 64 66">${paint(nightly(x.cond, ms[i] + 30 * 60e3))}</svg>`);
     });
 
@@ -323,50 +349,84 @@
     const band = smooth(Hs.map((x, i) => [X(i), Y(x.hi)])) + 'L' + smooth(Hs.map((x, i) => [X(i), Y(x.lo)]).reverse()).slice(1) + 'Z';
     o.push(`<path d="${band}" fill="rgba(255,255,255,.13)"/>`);
     const line = smooth(Hs.map((x, i) => [X(i), Y(x.t)]));
-    o.push(`<path d="${line}" fill="none" stroke="url(#tg)" stroke-width="8" opacity=".5" filter="url(#tglow)"/>`);
-    o.push(`<path d="${line}" fill="none" stroke="url(#tg)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`);
+    o.push(`<path d="${line}" fill="none" stroke="url(#tg${k})" stroke-width="8" opacity=".5" filter="url(#tglow${k})"/>`);
+    o.push(`<path d="${line}" fill="none" stroke="url(#tg${k})" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`);
     Hs.forEach((x, i) => {
-      if (i % 3) return;
+      if (!marked(i)) return;
       const y = Y(x.t);
       o.push(`<circle cx="${f1(X(i))}" cy="${f1(y)}" r="3.2" fill="#fff"/><text class="vl" x="${f1(X(i))}" y="${f1(y - 11)}" text-anchor="middle">${T(x.t)}</text>`);
     });
 
-    // chance of rain: bar height is the chance, darker bars mean more rain
+    // chance of rain: bar height is the chance, brighter bars mean more rain
     const bw = Math.max(3, pxh - 5);
     o.push(`<line x1="${padL}" x2="${Wd - padL}" y1="${rBot}" y2="${rBot}" stroke="rgba(255,255,255,.2)"/>`);
     Hs.forEach((x, i) => {
       const h = Math.max(0, x.chance) * (rBot - rTop);
       if (h >= 0.5) o.push(`<rect x="${f1(X(i) - bw / 2)}" y="${f1(rBot - h)}" width="${f1(bw)}" height="${f1(h)}" rx="${Math.min(3, bw / 2)}" fill="#7fd6ff" fill-opacity="${(0.4 + 0.6 * Math.min(1, x.rain / 1.5)).toFixed(2)}"/>`);
-      if (i % 3 === 0 && x.chance >= 0.05) o.push(`<text class="pl" x="${f1(X(i))}" y="${yPct}" text-anchor="middle">${P(x.chance)}</text>`);
+      if (marked(i) && x.chance >= 0.05) o.push(`<text class="pl" x="${f1(X(i))}" y="${yPct}" text-anchor="middle">${P(x.chance)}</text>`);
     });
 
-    o.push(`<line id="hx" y1="4" y2="${rBot}" stroke="rgba(255,255,255,.75)" stroke-width="1" visibility="hidden"/><circle id="hd" r="5.5" fill="#fff" stroke="rgba(6,10,30,.6)" stroke-width="2" visibility="hidden"/>`);
+    // wind: arrow (the way it blows) and speed, unit on the first one
+    Hs.forEach((x, i) => {
+      if (!marked(i) || x.wind == null) return;
+      const col = windTone(x.wind);
+      o.push((x.dir == null ? '' : `<path transform="translate(${f1(X(i) - 8)} ${yWind - 4.5}) rotate(${Math.round(x.dir + 180)})" d="${ARROW_D}" fill="${col}"/>`) +
+        `<text class="wl" x="${f1(X(i))}" y="${yWind}" style="fill:${col}">${Wn(x.wind)}${i === firstMarked ? ' ' + wUnit() : ''}</text>`);
+    });
+
+    o.push(`<line class="hx" y1="4" y2="${yWind + 6}" stroke="rgba(255,255,255,.75)" stroke-width="1" visibility="hidden"/><circle class="hd" r="5.5" fill="#fff" stroke="rgba(6,10,30,.6)" stroke-width="2" visibility="hidden"/>`);
     svg.setAttribute('width', Wd); svg.setAttribute('height', Ht); svg.setAttribute('viewBox', `0 0 ${Wd} ${Ht}`);
     svg.innerHTML = o.join('');
-    $('#chartIn').style.width = Wd + 'px';
-    geo = { X, Y, pxh, padL, Wd, H: Hs, ms };
-    if (hoverI != null) hover(hoverI);
+    box.querySelector('.chart-in').style.width = Wd + 'px';
+    box._geo = { X, Y, pxh, padL, Wd, H: Hs, ms };
+    if (box._hi != null) hoverAt(box, box._hi);
   }
-  function hover(i, reveal) {
-    if (!geo) return;
-    i = Math.max(0, Math.min(geo.H.length - 1, i));
-    hoverI = i;
-    const x = geo.H[i], px = geo.X(i), box = $('#chart');
-    const hx = $('#hx'); hx.setAttribute('x1', px); hx.setAttribute('x2', px); hx.setAttribute('visibility', 'visible');
-    const d = $('#hd'); d.setAttribute('cx', px); d.setAttribute('cy', geo.Y(x.t)); d.setAttribute('visibility', 'visible');
-    const cond = nightly(x.cond, geo.ms[i] + 30 * 60e3);
-    const tip = $('#tip');
+  function hoverAt(box, i, reveal) {
+    const g = box._geo;
+    if (!g) return;
+    i = Math.max(0, Math.min(g.H.length - 1, i));
+    box._hi = i;
+    const x = g.H[i], px = g.X(i);
+    const hx = box.querySelector('.hx'), hd = box.querySelector('.hd'), tip = box.querySelector('.tip');
+    hx.setAttribute('x1', px); hx.setAttribute('x2', px); hx.setAttribute('visibility', 'visible');
+    hd.setAttribute('cx', px); hd.setAttribute('cy', g.Y(x.t)); hd.setAttribute('visibility', 'visible');
+    const cond = nightly(x.cond, g.ms[i] + 30 * 60e3);
+    const wind = x.wind == null ? '' : `<br>Wind ${W(x.wind)}${x.dir != null ? ' from the ' + compass(x.dir) : ''}${x.gust != null ? `<br><span class="t">Gusts ${W(x.gust)}</span>` : ''}`;
     tip.innerHTML = `<span class="t">${esc(fmt(x.time.slice(0, 10), { weekday: 'short' }))} ${esc(hourLabel(x.time))}</span><b>${T(x.t)}</b>${esc(COND[cond] || '')}<br>` +
-      `<span class="t">Models ${T(x.lo)} to ${T(x.hi)}</span><br>Rain ${P(x.chance)}${x.rain >= 0.05 ? ' · ' + R(x.rain) : ''}${x.wind != null ? '<br>Wind ' + W(x.wind) : ''}`;
+      `<span class="t">Models ${T(x.lo)} to ${T(x.hi)}</span><br>Rain ${P(x.chance)}${x.rain >= 0.05 ? ' · ' + R(x.rain) : ''}${wind}`;
     tip.style.display = 'block';
     const w = tip.offsetWidth, rightHalf = px - box.scrollLeft > box.clientWidth / 2;
-    tip.style.left = Math.max(4, Math.min(geo.Wd - w - 4, px + (rightHalf ? -w - 16 : 16))) + 'px';
+    tip.style.left = Math.max(4, Math.min(g.Wd - w - 4, px + (rightHalf ? -w - 16 : 16))) + 'px';
     if (reveal && (px < box.scrollLeft + 40 || px > box.scrollLeft + box.clientWidth - 40)) box.scrollLeft = px - box.clientWidth / 2;
   }
-  function unhover() {
-    hoverI = null;
-    $('#tip').style.display = 'none';
-    for (const id of ['#hx', '#hd']) { const el = $(id); if (el) el.setAttribute('visibility', 'hidden'); }
+  function unhoverBox(box) {
+    if (!box) return;
+    box._hi = null;
+    const tip = box.querySelector('.tip');
+    if (tip) tip.style.display = 'none';
+    box.querySelectorAll('.hx, .hd').forEach(el => el.setAttribute('visibility', 'hidden'));
+  }
+  function wireChart(box) {
+    if (box._wired) return;
+    box._wired = true;
+    const idxAt = e => Math.floor((e.clientX - box.querySelector('svg').getBoundingClientRect().left - box._geo.padL) / box._geo.pxh);
+    box.addEventListener('pointermove', e => { if (box._geo && e.pointerType !== 'touch') hoverAt(box, idxAt(e)); });
+    box.addEventListener('click', e => { if (box._geo) hoverAt(box, idxAt(e)); });
+    box.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') unhoverBox(box); });
+    box.addEventListener('blur', () => unhoverBox(box));
+    box.addEventListener('keydown', e => {
+      if (!box._geo) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); hoverAt(box, box._hi == null ? 0 : box._hi + 1, true); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); hoverAt(box, box._hi == null ? 0 : box._hi - 1, true); }
+      if (e.key === 'Escape') unhoverBox(box);
+    });
+  }
+  function drawChart() { renderChart($('#chart'), cs && cs.hourly); }
+  function drawDayChart() {
+    const el = document.querySelector('.daychart');
+    if (!el || !cs) return;
+    const d = cs.days.find(x => x.date === el.dataset.daychart);
+    renderChart(el, d && d.hours, { day: true });
   }
 
   // ----- 10 days -----
@@ -383,7 +443,7 @@
         <button class="dayrow" type="button" aria-expanded="${open}" data-day="${esc(d.date)}">
           <span class="dn"><b><span class="lg">${esc(dayName(d.date, i))}</span><span class="sh">${esc(i < 2 ? dayName(d.date, i) : fmt(d.date, { weekday: 'short' }))}</span></b><span>${esc(fmt(d.date, { day: 'numeric', month: 'short' }))}</span></span>
           ${icon(d.condition, 'ic')}
-          <span class="drop${ch < 0.2 ? ' dry' : ''}" title="Chance of rain">${ch >= 0.2 ? DROP : ''}${P(ch)}</span>
+          <span class="wx"><span class="drop${ch < 0.2 ? ' dry' : ''}" title="Chance of rain">${ch >= 0.2 ? DROP : ''}${P(ch)}</span><span class="wnd" title="Strongest wind${d.dir != null ? ', from the ' + compass(d.dir) : ''}" style="color:${windTone(d.windMax)}">${arrowSvg(d.dir)}${d.windMax == null ? '–' : Wn(d.windMax)}<small>${wUnit()}</small></span></span>
           <span class="lo">${T(d.tmin.mean)}</span>
           <span class="range" aria-hidden="true">
             <span class="spread" style="left:${pc(d.tmin.lo)}%;width:${(pc(d.tmax.hi) - pc(d.tmin.lo)).toFixed(1)}%"></span>
@@ -395,19 +455,26 @@
         ${open ? detail(d) : ''}
       </li>`;
     }).join('');
+    drawDayChart();
+    renderLegends();
   }
   function detail(d) {
     const ins = d.inputs.slice().sort((a, b) => (d.weights[b.id] || 0) - (d.weights[a.id] || 0));
     const maxW = Math.max(...ins.map(m => d.weights[m.id] || 0)) || 1;
     const wet = ins.filter(m => m.f.rain >= C.WET_MM).length;
     const highs = ins.map(m => m.f.tmax);
+    const windSay = d.windMax == null ? '' : ` Wind up to ${W(d.windMax)}${d.dir != null ? ', mostly from the ' + compass(d.dir) : ''}${d.gust != null ? `, with gusts to ${W(d.gust)}` : ''}.`;
     const note = [
-      `${ins.length} models forecast this day. Their highs run from ${T(Math.min(...highs))} to ${T(Math.max(...highs))}, and ${wet} of ${ins.length} expect rain.`,
+      `${ins.length} models forecast this day. Their highs run from ${T(Math.min(...highs))} to ${T(Math.max(...highs))}, and ${wet} of ${ins.length} expect rain.${windSay}`,
       ver && ver.station ? (d.lead > 7 ? 'Beyond 7 days, the weights reuse the 7-day track record.' : 'The blend first corrects each model’s usual lean here, then weights it by its track record.') : 'No track record yet, so every model counts equally.',
     ].join(' ');
-    return `<div class="detail"><p class="small mute">${esc(note)}</p><div class="scroll"><table>
+    const chart = d.hours && d.hours.length > 1 ? `<div class="dhead"><h3 class="h4">${esc(dayName(d.date, d.lead))}, hour by hour</h3><div class="legend" data-legend></div></div>
+      <div class="chart daychart" data-daychart="${esc(d.date)}" tabindex="0" aria-label="Hour-by-hour chart for ${esc(fmt(d.date, { weekday: 'long', day: 'numeric', month: 'long' }))}. Use the left and right arrow keys to read each hour.">
+        <div class="chart-in"><svg role="img" aria-label="Hourly temperature, weather, chance of rain and wind"></svg><div class="tip"></div></div>
+      </div>` : '';
+    return `<div class="detail">${chart}<p class="small mute">${esc(note)}</p><div class="scroll"><table>
       <thead><tr><th>Model</th><th class="n">High</th><th class="n">Low</th><th class="n">Rain</th><th class="n hide-s">Wind</th><th>Say</th></tr></thead>
-      <tbody><tr class="blend"><td>Blend<small>${esc(CONF[d.confidence])}</small></td><td class="n">${T(d.tmax.mean)}</td><td class="n">${T(d.tmin.mean)}</td><td class="n">${P(d.chance ? d.chance.mean : 0)}<small>${R(d.amount ? d.amount.mean : 0)}</small></td><td class="n hide-s">${W(d.wind && d.wind.mean)}</td><td></td></tr>
+      <tbody><tr class="blend"><td>Blend<small>${esc(CONF[d.confidence])}</small></td><td class="n">${T(d.tmax.mean)}</td><td class="n">${T(d.tmin.mean)}</td><td class="n">${P(d.chance ? d.chance.mean : 0)}<small>${R(d.amount ? d.amount.mean : 0)}</small></td><td class="n hide-s">${W(d.windMax)}${d.gust != null ? `<small>gusts ${W(d.gust)}</small>` : ''}</td><td></td></tr>
       ${ins.map(m => {
         const M = MODEL[m.id];
         return `<tr><td>${esc(M.name)}<small class="org">${esc(M.org)}</small></td><td class="n">${T(m.f.tmax)}</td><td class="n">${T(m.f.tmin)}</td><td class="n">${R(m.f.rain)}</td><td class="n hide-s">${W(m.f.wind)}</td>
@@ -535,18 +602,26 @@
   }
   for (const id of Object.keys(PRESETS)) $('#' + id).onclick = () => { units = Object.assign({}, PRESETS[id]); setUnits(); };
 
-  let qTimer = null, qResults = [];
-  $('#q').addEventListener('input', e => {
-    clearTimeout(qTimer);
-    const q = e.target.value.trim();
-    if (q.length < 2) { $('#results').innerHTML = ''; return; }
-    qTimer = setTimeout(async () => {
-      try { qResults = await C.searchPlaces(q); } catch (err) { qResults = []; }
-      if ($('#q').value.trim() !== q) return;
-      $('#results').innerHTML = qResults.length ? qResults.map((r, i) => `<li><button type="button" data-pick="${i}">${esc(r.name)}<small>${esc(r.region)}</small></button></li>`).join('')
+  // Search, limited to UK places unless "UK only" is switched off.
+  let qTimer = null, qResults = [], ukOnly = store.get('ukOnly', true);
+  function setScope() {
+    $('#scope').setAttribute('aria-pressed', ukOnly);
+    $('#scope').title = ukOnly ? 'Only suggesting places in the UK. Click to search worldwide.' : 'Searching worldwide. Click to suggest UK places only.';
+    $('#q').placeholder = ukOnly ? 'Search for a UK town or city' : 'Search for a town or city';
+  }
+  async function runSearch() {
+    const q = $('#q').value.trim();
+    if (q.length < 2) { $('#results').innerHTML = ''; qResults = []; return; }
+    try { qResults = await C.searchPlaces(q, ukOnly ? 'GB' : null); } catch (err) { qResults = []; }
+    if ($('#q').value.trim() !== q) return;
+    $('#results').innerHTML = qResults.length ? qResults.map((r, i) => `<li><button type="button" data-pick="${i}">${esc(r.name)}<small>${esc(r.region)}</small></button></li>`).join('')
+      : ukOnly ? `<li class="mute small" style="padding:10px 12px 4px">No UK places found</li><li><button type="button" data-world>Search worldwide for “${esc(q)}”</button></li>`
         : '<li class="mute small" style="padding:10px 12px">No places found</li>';
-    }, 280);
-  });
+  }
+  $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(runSearch, 280); });
+  $('#scope').onclick = () => { ukOnly = !ukOnly; store.set('ukOnly', ukOnly); setScope(); runSearch(); $('#q').focus(); };
+  $('#results').addEventListener('click', e => { if (e.target.closest('[data-world]')) { ukOnly = false; store.set('ukOnly', false); setScope(); runSearch(); $('#q').focus(); } });
+  setScope();
   $('#q').addEventListener('keydown', e => {
     if (e.key === 'Enter' && qResults[0]) pick(qResults[0]);
     if (e.key === 'Escape') { $('#results').innerHTML = ''; }
@@ -619,19 +694,8 @@
   });
 
   const chart = $('#chart');
-  const idxAt = e => Math.floor((e.clientX - $('#tsvg').getBoundingClientRect().left - geo.padL) / geo.pxh);
-  chart.addEventListener('pointermove', e => { if (geo && e.pointerType !== 'touch') hover(idxAt(e)); });
-  chart.addEventListener('click', e => { if (geo) hover(idxAt(e)); });
-  chart.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') unhover(); });
-  chart.addEventListener('blur', unhover);
-  chart.addEventListener('keydown', e => {
-    if (!geo) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); hover(hoverI == null ? 0 : hoverI + 1, true); }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); hover(hoverI == null ? 0 : hoverI - 1, true); }
-    if (e.key === 'Escape') unhover();
-  });
   let lastW = 0;
-  new ResizeObserver(() => { if (cs && chart.clientWidth !== lastW) { lastW = chart.clientWidth; drawChart(); } }).observe(chart);
+  new ResizeObserver(() => { if (cs && chart.clientWidth !== lastW) { lastW = chart.clientWidth; drawChart(); drawDayChart(); } }).observe(chart);
 
   // header turns to glass once the page scrolls under it
   const top = $('#top');

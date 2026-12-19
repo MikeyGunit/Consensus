@@ -31,9 +31,12 @@ The first look at a new place takes up to a minute while the archives download. 
 ## Using it
 
 - **Choose models.** The "Blending all N models" button opens a list where any model can be turned off (at least two stay on). The corrections, weights and fair test are worked out again for the models that are left, from history already downloaded. Regional models that only repeat ECMWF at a place are shown but can't be switched on there.
+- **UK only.** On by default: the town search only suggests UK places, shown with their county. Click "UK only" in the search box to search worldwide, or pick "Search worldwide" when nothing in the UK matches. The choice is remembered.
 - **My location.** The browser supplies coordinates; [BigDataCloud](https://www.bigdatacloud.com/)'s free client-side lookup turns them into a town name.
 - **The sky.** The background follows the current weather and the sun at the place: day, dawn, dusk or night, with clouds, rain, snow, fog, stars or lightning. It holds still for people who ask their system for reduced motion. Add `#sky=night:thunder` (or `day:clear`, `dawn:partly`, `dusk:rain`, `day:snow`, `day:fog` and so on) to the address to preview a sky.
-- **The 48-hour chart.** Times, weather pictures and temperatures every 3 hours, the models' range as a shaded band, rain chance as bars, night shaded, and sunrise and sunset marked. Point at or tap any hour for its details; on a phone, swipe sideways for more hours.
+- **The 48-hour chart.** Times, weather pictures and temperatures every 3 hours, the models' range as a shaded band, rain chance as bars, wind, night shaded, and sunrise and sunset marked. Point at or tap any hour for its details, including wind direction and gusts; on a phone, swipe sideways for more hours.
+- **Any day, hour by hour.** Tap a day in the 10-day list (Today, Tomorrow, Monday…) to open the same chart for that whole day, from midnight to midnight, above the table of what each model says. Today's chart marks the current hour.
+- **Wind.** Shown everywhere: now in the hero with its direction and the day's strongest gust, on every day row, and in its own row of both charts. Arrows point the way the wind is blowing, and turn yellow, orange then red as it strengthens (from about 15, 25 and 39 mph).
 
 ## What testing showed (December 2026)
 

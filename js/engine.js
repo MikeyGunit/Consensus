@@ -145,7 +145,7 @@
   async function fetchForecast(lat, lon) {
     const j = await getJSON(OM + '?' + qs({
       latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 10,
-      hourly: 'temperature_2m,precipitation,weather_code,wind_speed_10m,cloud_cover',
+      hourly: 'temperature_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover',
       daily: 'weather_code', models: IDS.join(','),
     }));
     const H = j.hourly, D = j.daily;
@@ -157,7 +157,7 @@
       const codes = {};
       (D.time || []).forEach((d, i) => { const c = (D['weather_code_' + id] || [])[i]; if (c != null) codes[d] = c; });
       models[id] = {
-        hourly: { t, p, w, code: H['weather_code_' + id], cloud: H['cloud_cover_' + id] },
+        hourly: { t, p, w, dir: H['wind_direction_10m_' + id], gust: H['wind_gusts_10m_' + id], code: H['weather_code_' + id], cloud: H['cloud_cover_' + id] },
         daily: daily(H.time, t, p, w), codes,
       };
     }
@@ -562,8 +562,10 @@
   }
 
   // ---------- build the blended forecast for display ----------
+  // days: one blend per day, each with its 24 blended hours; hourly: the next 48 hours from now.
   function consensus(fc, ver) {
-    const today = localNow(fc.offset).date;
+    const { date: today, hour: now } = localNow(fc.offset);
+    const hours = hourlyBlend(fc, ver, today);
     const days = [];
     fc.dates.forEach(d => {
       if (d < today) return;
@@ -575,9 +577,23 @@
       b.date = d; b.lead = L; b.inputs = ins;
       b.condition = conditionFor(ins, b);
       b.confidence = confidence(b);
+      b.hours = hours.filter(h => h.time.slice(0, 10) === d);
+      // the day's wind: where it mostly comes from (stronger hours count more) and its strongest gust
+      b.dir = meanDir(b.hours.map(h => ({ dir: h.dir, w: h.wind || 0 })));
+      const gs = b.hours.map(h => h.gust).filter(v => v != null), ws = b.hours.map(h => h.wind).filter(v => v != null);
+      b.gust = gs.length ? Math.max(...gs) : null;
+      b.windMax = ws.length ? Math.max(...ws) : b.wind ? b.wind.mean : null; // strongest blended hour, as the charts show it
       days.push(b);
     });
-    return { days, hourly: hourlyBlend(fc, ver, today) };
+    const start = Math.max(hours.findIndex(h => h.time === now), 0);
+    return { days, hourly: hours.slice(start, start + 48) };
+  }
+  // Average of compass directions (degrees the wind comes from), weighted; null if there are none.
+  function meanDir(xs) {
+    let s = 0, c = 0;
+    for (const x of xs) if (x.dir != null && x.w) { s += x.w * Math.sin(x.dir * Math.PI / 180); c += x.w * Math.cos(x.dir * Math.PI / 180); }
+    if (!s && !c) return null;
+    return (Math.atan2(s, c) * 180 / Math.PI + 360) % 360;
   }
 
   // Weather picture: wettest likely type if rain is likely, otherwise the sky most models show.
@@ -611,15 +627,15 @@
     return score < 0.6 ? 'High' : score < 1.1 ? 'Medium' : 'Low';
   }
 
+  // Every hour from the start of today to the end of the forecast, blended like the days.
   function hourlyBlend(fc, ver, today) {
-    const now = localNow(fc.offset).hour;
-    const start = Math.max(fc.times.indexOf(now), 0);
     const out = [];
-    for (let i = start; i < Math.min(start + 48, fc.times.length); i++) {
+    for (let i = 0; i < fc.times.length; i++) {
       const ts = fc.times[i], d = ts.slice(0, 10);
+      if (d < today) continue;
       const L = Math.max(dayNum(d) - dayNum(today), 0);
       const ls = statsFor(ver, L);
-      const xs = [], ps = [], ws = [], sky = [];
+      const xs = [], ps = [], ws = [], gs = [], dirs = [], sky = [];
       for (const id of IDS) {
         const m = fc.models[id];
         if (!m || !m.daily[d]) continue; // skipped as a duplicate on this day, or incomplete
@@ -629,15 +645,18 @@
         const w = ls ? ((ls.weights.tmax[id] || 0) + (ls.weights.tmin[id] || 0)) / 2 || null : null;
         if (t != null) xs.push({ id, v: t - bias, w });
         if (p != null) ps.push({ id, v: p, w: ls ? ls.weights.rain[id] : null });
-        const wv = m.hourly.w ? m.hourly.w[i] : null;
+        const wv = m.hourly.w ? m.hourly.w[i] : null, gv = m.hourly.gust ? m.hourly.gust[i] : null, dv = m.hourly.dir ? m.hourly.dir[i] : null;
         if (wv != null) ws.push({ id, v: wv, w });
+        if (gv != null) gs.push({ id, v: gv, w });
+        if (dv != null) dirs.push({ dir: dv, w });
         sky.push({ cat: CAT(m.hourly.code ? m.hourly.code[i] : null), cloud: m.hourly.cloud ? m.hourly.cloud[i] : null, w });
       }
       if (xs.length < 2) continue;
       const t = combine(xs), p = combine(ps.map(x => ({ id: x.id, v: x.v, w: x.w }))),
-        pw = combine(ps.map(x => ({ id: x.id, v: x.v >= 0.1 ? 1 : 0, w: x.w }))), wind = combine(ws);
-      // sky votes, weighted like the temperatures (models with no weight get the average)
+        pw = combine(ps.map(x => ({ id: x.id, v: x.v >= 0.1 ? 1 : 0, w: x.w }))), wind = combine(ws), gust = combine(gs);
+      // sky votes and wind direction, weighted like the temperatures (models with no weight get the average)
       const known = sky.filter(x => x.w != null), avgW = known.length ? sum(known.map(x => x.w)) / known.length : 1;
+      const dir = meanDir(dirs.map(x => ({ dir: x.dir, w: x.w != null ? x.w : avgW })));
       const votes = {}; let cl = 0, cw = 0;
       for (const x of sky) {
         const w = x.w != null ? x.w : avgW;
@@ -646,7 +665,8 @@
       }
       const chance = pw ? pw.mean : 0, rain = p ? p.mean : 0, cloud = cw ? cl / cw : null;
       out.push({
-        time: ts, t: t.mean, lo: t.lo, hi: t.hi, rain, chance, wind: wind ? wind.mean : null, cloud,
+        time: ts, t: t.mean, lo: t.lo, hi: t.hi, rain, chance, cloud,
+        wind: wind ? wind.mean : null, gust: gust ? Math.max(gust.mean, wind ? wind.mean : 0) : null, dir,
         cond: hourCondition(votes, chance, rain, cloud, t.mean),
       });
     }

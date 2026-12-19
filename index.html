@@ -75,17 +75,12 @@
       <div class="card glass hourly">
         <div class="cardhead">
           <h2 class="h3">Next 48 hours</h2>
-          <div class="legend">
-            <span><i class="sw-line"></i>Blended temperature</span>
-            <span><i class="sw-band"></i>Range across models</span>
-            <span><i class="sw-rain"></i>Chance of rain</span>
-            <span><i class="sw-night"></i>Night</span>
-          </div>
+          <div class="legend" data-legend></div>
         </div>
         <div class="chart" id="chart" tabindex="0" aria-label="Hourly forecast chart. Use the left and right arrow keys to read each hour.">
-          <div class="chart-in" id="chartIn">
-            <svg id="tsvg" role="img" aria-label="Hourly temperature, weather and chance of rain"></svg>
-            <div class="tip" id="tip"></div>
+          <div class="chart-in">
+            <svg role="img" aria-label="Hourly temperature, weather, chance of rain and wind"></svg>
+            <div class="tip"></div>
           </div>
         </div>
         <p class="hint"><span class="h-mouse">Point at any hour for the details.</span><span class="h-touch">Swipe for more, tap an hour for the details.</span></p>
