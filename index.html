@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consensus weather</title>
+<meta name="description" content="One forecast from twelve weather models, weighted by how accurate each has been at your location.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="13" r="8" fill="#f7e463"/><circle cx="20" cy="17" r="8" fill="#4fc1c6" fill-opacity=".85"/><circle cx="15" cy="21" r="7" fill="#3b4fd8" fill-opacity=".8"/></svg>
+      Consensus
+    </div>
+    <div class="search" role="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="q" type="search" placeholder="Search for a town or city" autocomplete="off" aria-label="Search for a place" aria-controls="results">
+      <ul class="results" id="results"></ul>
+    </div>
+    <button class="btn" id="locate" type="button" aria-label="Use my location">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      <span class="lbl">My location</span>
+    </button>
+    <div class="seg units" role="group" aria-label="Units">
+      <button id="uMetric" type="button" aria-pressed="false" title="°C, km/h, mm">Metric</button><button id="uUK" type="button" aria-pressed="true" title="°C, mph, mm">UK</button><button id="uUS" type="button" aria-pressed="false" title="°F, mph, inches">US</button>
+    </div>
+    <div class="places" id="places" aria-label="Saved places"></div>
+  </div>
+</header>
+
+<main>
+  <section class="hero band">
+    <div class="wrap">
+      <div>
+        <div class="placehead">
+          <h1 id="pname">Loading…</h1>
+          <button class="star" id="save" type="button" aria-pressed="false" aria-label="Save this place">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.1l-5.7 3.2 1.2-6.4L2.8 9.5l6.4-.8z"/></svg>
+          </button>
+        </div>
+        <div class="sub" id="psub"></div>
+        <div class="today" id="today"></div>
+        <div class="facts" id="facts"></div>
+        <div class="now" id="now"></div>
+        <div class="status" id="status"></div>
+        <div class="banner" id="banner" role="alert"></div>
+      </div>
+      <div class="card">
+        <div class="cardhead">
+          <h3>Next 48 hours</h3>
+          <div class="legend">
+            <span><i style="background:#f7e463;height:3px;vertical-align:3px"></i>Blended forecast</span>
+            <span><i style="background:rgba(79,193,198,.3)"></i>Range across models</span>
+            <span><i style="background:#4fc1c6"></i>Chance of rain</span>
+          </div>
+        </div>
+        <div class="chart" id="chart" tabindex="0" aria-label="Hourly temperature and rain chart. Use left and right arrow keys to read each hour.">
+          <svg id="tsvg" height="200" role="img" aria-label="Hourly temperature"></svg>
+          <svg id="rsvg" height="64" role="img" aria-label="Hourly chance of rain"></svg>
+          <div class="tip" id="tip"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="forecast">
+    <div class="wrap">
+      <h2>Next 10 days</h2>
+      <p class="mute small" style="margin:8px 0 0">Tap a day to see what each model says. The pale bar behind each day shows how far apart the models are.</p>
+      <ul class="days" id="days"></ul>
+    </div>
+  </section>
+
+  <section class="track band" id="track">
+    <div class="wrap">
+      <h2 id="trackTitle">Track record</h2>
+      <p class="lead" id="trackLead">Checking how each model has done here…</p>
+      <div id="trackBody"></div>
+    </div>
+  </section>
+
+  <section class="band" id="how">
+    <div class="wrap">
+      <h2>How the blend works</h2>
+      <ol class="steps">
+        <li><h3>Gather</h3><p>It pulls the forecast from twelve national weather models: the raw numbers that most weather apps repackage.</p></li>
+        <li><h3>Check</h3><p>It looks up what each model forecast for each of the last 60 days and compares that with what the nearest airport weather station measured.</p></li>
+        <li><h3>Correct</h3><p>A model that keeps running 1° too cold here gets that degree added back before anything else.</p></li>
+        <li><h3>Weight</h3><p>Models that missed by less get more say, judged separately for highs, lows and rain, and for each day ahead. Recent weeks count most.</p></li>
+        <li><h3>Show the doubt</h3><p>Where the models disagree, you see the spread and a lower confidence rating instead of false precision.</p></li>
+      </ol>
+      <p class="mute small" style="margin-top:16px;max-width:70ch">Rain chance is the share of models forecasting at least 0.5 mm that day, with the models that have called rain right here counting for more. A day counts as wet when the station reported rain or snow in at least two separate hours.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Forecasts: <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0), from ECMWF, NOAA, DWD, the Met Office, Météo-France, Environment Canada, JMA, CMA, MET Norway, KNMI and DMI. Measured weather: airport reports (METAR) via the <a href="https://mesonet.agron.iastate.edu/">Iowa Environmental Mesonet</a>. Station list: <a href="https://aviationweather.gov/">NOAA Aviation Weather Center</a>.</p>
+    <p id="updated"></p>
+  </div>
+</footer>
+
+<script src="js/stations.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
