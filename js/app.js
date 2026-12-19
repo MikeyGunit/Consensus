@@ -607,7 +607,6 @@
   function setScope() {
     $('#scope').setAttribute('aria-pressed', ukOnly);
     $('#scope').title = ukOnly ? 'Only suggesting places in the UK. Click to search worldwide.' : 'Searching worldwide. Click to suggest UK places only.';
-    $('#q').placeholder = ukOnly ? 'Search for a UK town or city' : 'Search for a town or city';
   }
   async function runSearch() {
     const q = $('#q').value.trim();
