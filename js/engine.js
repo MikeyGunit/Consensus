@@ -330,7 +330,10 @@
       const W = xs.map(s => 0.5 ** ((r - s.n) / HALF_LIFE));
       const st = { n: xs.length };
       for (const k of CONT) {
-        const ps = xs.map((s, i) => ({ e: s.f[k] - s.o[k], w: W[i] })).filter(p => Number.isFinite(p.e));
+        // Both sides must be real numbers: null - 20 is -20 in JavaScript, which once turned "no past wind
+        // forecast" into a 24 km/h low lean and doubled every wind reading.
+        const ps = xs.map((s, i) => typeof s.f[k] === 'number' && typeof s.o[k] === 'number' ? { e: s.f[k] - s.o[k], w: W[i] } : null)
+          .filter(p => p && Number.isFinite(p.e));
         if (ps.length < MIN_SAMPLES) continue;
         const sw = sum(ps.map(p => p.w));
         const bias = sum(ps.map(p => p.w * p.e)) / sw * (ps.length / (ps.length + 5));
@@ -428,7 +431,7 @@
   function evaluate(samples) {
     const res = {};
     for (const L of FETCH_LEADS) {
-      const byModel = samples[L];
+      const byModel = samples[L] || {};
       const ids = Object.keys(byModel);
       if (!ids.length) continue;
       const days = [...new Set(ids.flatMap(id => byModel[id].map(s => s.n)))].sort((a, b) => a - b);
@@ -493,9 +496,50 @@
       return {
         station: { id: st.id, name: st.name, country: st.country, km: st.km, lat: st.lat, lon: st.lon },
         days: nObs, tz, leads, evaluation: evaluate(samples), latest, at: Date.now(),
+        samples: packSamples(samples), // kept so a chosen subset of models can be rescored without downloading again
       };
     }
     return { station: null, reason: 'Nearby airport stations have too few recent reports' };
+  }
+
+  // ---------- choosing models ----------
+  // Compact form of the scored history: { obs: {dayNum: [tmax, tmin, wet]}, f: {lead: {id: [[dayNum, tmax, tmin, rain]]}} }.
+  const r2 = v => v == null ? null : Math.round(v * 100) / 100;
+  function packSamples(S) {
+    const obs = {}, f = {};
+    for (const L in S) {
+      f[L] = {};
+      for (const id in S[L]) f[L][id] = S[L][id].map(s => {
+        if (!obs[s.n]) obs[s.n] = [r2(s.o.tmax), r2(s.o.tmin), s.o.wet ? 1 : 0];
+        return [s.n, r2(s.f.tmax), r2(s.f.tmin), r2(s.f.rain)];
+      });
+    }
+    return { obs, f };
+  }
+  function unpackSamples(P) {
+    const S = {};
+    for (const L in P.f) {
+      S[L] = {};
+      for (const id in P.f[L]) S[L][id] = P.f[L][id].map(([n, tmax, tmin, rain]) => {
+        const o = P.obs[n];
+        return { n, f: { tmax, tmin, rain, wind: null }, o: { tmax: o[0], tmin: o[1], wet: !!o[2], wind: null } };
+      });
+    }
+    return S;
+  }
+  // The forecast with only the chosen models.
+  function selectModels(fc, ids) {
+    const keep = new Set(ids);
+    return Object.assign({}, fc, { models: Object.fromEntries(Object.entries(fc.models).filter(([id]) => keep.has(id))) });
+  }
+  // The track record rescored as if only the chosen models existed: weights, corrections and the fair test.
+  function restrict(ver, ids) {
+    if (!ver || !ver.station || !ver.samples) return ver;
+    const S = unpackSamples(ver.samples), keep = new Set(ids);
+    for (const L in S) for (const id of Object.keys(S[L])) if (!keep.has(id)) delete S[L][id];
+    const leads = {};
+    for (const L of FETCH_LEADS) leads[L] = leadStats(S[L] || {});
+    return Object.assign({}, ver, { leads, evaluation: evaluate(S), restricted: true });
   }
 
   // Scores for a lead time; days without their own scores borrow the next longer lead's.
@@ -571,7 +615,7 @@
       const ts = fc.times[i], d = ts.slice(0, 10);
       const L = Math.max(dayNum(d) - dayNum(today), 0);
       const ls = statsFor(ver, L);
-      const xs = [], ps = [];
+      const xs = [], ps = [], ws = [], sky = [];
       for (const id of IDS) {
         const m = fc.models[id];
         if (!m || !m.daily[d]) continue; // skipped as a duplicate on this day, or incomplete
@@ -581,20 +625,54 @@
         const w = ls ? ((ls.weights.tmax[id] || 0) + (ls.weights.tmin[id] || 0)) / 2 || null : null;
         if (t != null) xs.push({ id, v: t - bias, w });
         if (p != null) ps.push({ id, v: p, w: ls ? ls.weights.rain[id] : null });
+        const wv = m.hourly.w ? m.hourly.w[i] : null;
+        if (wv != null) ws.push({ id, v: wv, w });
+        sky.push({ cat: CAT(m.hourly.code ? m.hourly.code[i] : null), cloud: m.hourly.cloud ? m.hourly.cloud[i] : null, w });
       }
       if (xs.length < 2) continue;
       const t = combine(xs), p = combine(ps.map(x => ({ id: x.id, v: x.v, w: x.w }))),
-        pw = combine(ps.map(x => ({ id: x.id, v: x.v >= 0.1 ? 1 : 0, w: x.w })));
-      out.push({ time: ts, t: t.mean, lo: t.lo, hi: t.hi, rain: p ? p.mean : 0, chance: pw ? pw.mean : 0 });
+        pw = combine(ps.map(x => ({ id: x.id, v: x.v >= 0.1 ? 1 : 0, w: x.w }))), wind = combine(ws);
+      // sky votes, weighted like the temperatures (models with no weight get the average)
+      const known = sky.filter(x => x.w != null), avgW = known.length ? sum(known.map(x => x.w)) / known.length : 1;
+      const votes = {}; let cl = 0, cw = 0;
+      for (const x of sky) {
+        const w = x.w != null ? x.w : avgW;
+        if (x.cat) votes[x.cat] = (votes[x.cat] || 0) + w;
+        if (x.cloud != null) { cl += w * x.cloud; cw += w; }
+      }
+      const chance = pw ? pw.mean : 0, rain = p ? p.mean : 0, cloud = cw ? cl / cw : null;
+      out.push({
+        time: ts, t: t.mean, lo: t.lo, hi: t.hi, rain, chance, wind: wind ? wind.mean : null, cloud,
+        cond: hourCondition(votes, chance, rain, cloud, t.mean),
+      });
     }
     return out;
   }
 
+  // One hour's weather picture: rain type if most of the weight expects rain, otherwise the cloud cover.
+  function hourCondition(votes, chance, mm, cloud, t) {
+    const tot = Object.values(votes).reduce((a, b) => a + b, 0) || 1;
+    const share = (...cs) => cs.reduce((a, c) => a + (votes[c] || 0), 0) / tot;
+    if (chance >= 0.5) {
+      if (share('snow') > share('rain', 'drizzle', 'showers') || t < 0.5) return 'snow';
+      if (share('thunder') >= 0.3) return 'thunder';
+      if (mm < 0.25) return 'drizzle';
+      return share('showers') > share('rain', 'drizzle') ? 'showers' : 'rain';
+    }
+    if (chance >= 0.3) return 'partly-showers';
+    if (share('fog') >= 0.4) return 'fog';
+    if (cloud == null) {
+      const s = { clear: share('clear'), partly: share('partly'), cloudy: share('cloudy', ...WETCATS) };
+      return Object.entries(s).sort((x, y) => y[1] - x[1])[0][0];
+    }
+    return cloud < 25 ? 'clear' : cloud < 70 ? 'partly' : 'cloudy';
+  }
+
   const api = {
     MODELS, LEADS, FETCH_LEADS, PAST_DAYS, MAX_STATION_KM, WET_MM, statsFor,
-    searchPlaces, nearestStations, fetchForecast, verify, latestObs, consensus, localNow,
+    searchPlaces, nearestStations, fetchForecast, verify, latestObs, consensus, localNow, selectModels, restrict,
     // exposed for tests
-    _: { daily, dailyObs, isPrecip, leadStats, weightsFor, blendDay, combine, evaluate, buildSamples, dedupe, CAT, round, dayNum, ymd, fetchObs, fetchHindcast, hindcastPlan, rainProb },
+    _: { daily, dailyObs, isPrecip, leadStats, weightsFor, blendDay, combine, evaluate, buildSamples, dedupe, CAT, round, dayNum, ymd, fetchObs, fetchHindcast, hindcastPlan, rainProb, hourCondition, packSamples, unpackSamples },
   };
   root.Consensus = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
